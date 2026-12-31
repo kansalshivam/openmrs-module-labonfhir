@@ -1,8 +1,11 @@
 package org.openmrs.module.labonfhir.api.event;
 
 import javax.jms.Message;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 import ca.uhn.fhir.context.FhirContext;
 import ca.uhn.fhir.model.api.Include;
@@ -11,7 +14,9 @@ import ca.uhn.fhir.rest.param.TokenAndListParam;
 import ca.uhn.fhir.rest.param.TokenParam;
 
 import org.hl7.fhir.instance.model.api.IBaseResource;
+import org.hl7.fhir.instance.model.api.IIdType;
 import org.hl7.fhir.r4.model.Bundle;
+import org.hl7.fhir.r4.model.Practitioner;
 import org.hl7.fhir.r4.model.Resource;
 import org.hl7.fhir.r4.model.ServiceRequest;
 import org.hl7.fhir.r4.model.Task;
@@ -115,6 +120,7 @@ public abstract class LabCreationListener implements EventListener {
 		}
 		
 		setRequester(labResources);
+		addRequesters(labResources);
 		
 		for (IBaseResource r : labResources) {
 			Resource resource = (Resource) r;
@@ -136,6 +142,32 @@ public abstract class LabCreationListener implements EventListener {
 		        .filter(ServiceRequest::hasRequester).map(ServiceRequest::getRequester).findFirst()
 		        .ifPresent(requester -> labResources.stream().filter(Task.class::isInstance).map(Task.class::cast)
 		                .filter(task -> !task.hasRequester()).forEach(task -> task.setRequester(requester.copy())));
+	}
+	
+	/**
+	 * Adds the clinicians the orders name. Without their record the LIS can't tell who they are, and a
+	 * FHIR server may not even have something to find under the reference.
+	 */
+	private void addRequesters(List<IBaseResource> labResources) {
+		Set<String> practitioners = labResources.stream().filter(Practitioner.class::isInstance)
+		        .map(practitioner -> practitioner.getIdElement().getIdPart()).collect(Collectors.toSet());
+		List<IBaseResource> requesters = new ArrayList<>();
+		for (IBaseResource resource : labResources) {
+			if (!(resource instanceof ServiceRequest)) {
+				continue;
+			}
+			IIdType requester = ((ServiceRequest) resource).getRequester().getReferenceElement();
+			if (FhirConstants.PRACTITIONER.equals(requester.getResourceType())
+			        && practitioners.add(requester.getIdPart())) {
+				try {
+					requesters.add(practitionerService.get(requester.getIdPart()));
+				}
+				catch (Exception e) {
+					log.warn("The clinician {} is not sent with the order", requester.getIdPart(), e);
+				}
+			}
+		}
+		labResources.addAll(requesters);
 	}
 	
 	protected void sendTask(Task task) {

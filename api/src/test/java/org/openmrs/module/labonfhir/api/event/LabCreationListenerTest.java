@@ -2,6 +2,7 @@ package org.openmrs.module.labonfhir.api.event;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.when;
 
@@ -12,6 +13,7 @@ import java.util.List;
 import javax.jms.Message;
 
 import ca.uhn.fhir.rest.api.server.IBundleProvider;
+import ca.uhn.fhir.rest.server.exceptions.ResourceNotFoundException;
 import org.hl7.fhir.instance.model.api.IBaseResource;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Practitioner;
@@ -23,15 +25,21 @@ import org.junit.runner.RunWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.MockitoJUnitRunner;
+import org.openmrs.module.fhir2.api.FhirPractitionerService;
 import org.openmrs.module.fhir2.api.FhirTaskService;
 
 @RunWith(MockitoJUnitRunner.class)
 public class LabCreationListenerTest {
 	
-	private static final String CLINICIAN = "Practitioner/c2299800-cca9-11e0-9572-0800200c9a66";
+	private static final String CLINICIAN_UUID = "c2299800-cca9-11e0-9572-0800200c9a66";
+	
+	private static final String CLINICIAN = "Practitioner/" + CLINICIAN_UUID;
 	
 	@Mock
 	private FhirTaskService fhirTaskService;
+	
+	@Mock
+	private FhirPractitionerService practitionerService;
 	
 	@Mock
 	private IBundleProvider stored;
@@ -46,6 +54,7 @@ public class LabCreationListenerTest {
 	
 	@Test
 	public void createLabBundle_shouldNameTheClinicianOfTheOrderAsRequesterOfTheTask() {
+		when(practitionerService.get(CLINICIAN_UUID)).thenReturn(new Practitioner());
 		ServiceRequest order = order();
 		order.setRequester(new Reference(CLINICIAN));
 		
@@ -57,6 +66,30 @@ public class LabCreationListenerTest {
 		assertFalse(sentTask(order()).hasRequester());
 	}
 	
+	@Test
+	public void createLabBundle_shouldSendTheRecordOfTheClinician() {
+		Practitioner clinician = new Practitioner();
+		clinician.setId(CLINICIAN);
+		clinician.addName().setFamily("Clinician");
+		when(practitionerService.get(CLINICIAN_UUID)).thenReturn(clinician);
+		ServiceRequest order = order();
+		order.setRequester(new Reference(CLINICIAN));
+		
+		Bundle bundle = bundle(order);
+		
+		assertTrue(bundle.getEntry().stream().anyMatch(entry -> entry.getResource() == clinician
+		        && CLINICIAN.equals(entry.getRequest().getUrl())));
+	}
+	
+	@Test
+	public void createLabBundle_shouldSendTheOrderWhenTheClinicianCannotBeRead() {
+		when(practitionerService.get(CLINICIAN_UUID)).thenThrow(new ResourceNotFoundException("not here"));
+		ServiceRequest order = order();
+		order.setRequester(new Reference(CLINICIAN));
+		
+		assertTrue(bundle(order).getEntry().stream().anyMatch(entry -> entry.getResource() == order));
+	}
+	
 	private static ServiceRequest order() {
 		ServiceRequest order = new ServiceRequest();
 		order.setId("order");
@@ -65,6 +98,11 @@ public class LabCreationListenerTest {
 	
 	/** The Task in the bundle for the LIS, when OpenMRS reads the Task back with this order */
 	private Task sentTask(ServiceRequest order) {
+		return (Task) bundle(order).getEntry().stream().map(Bundle.BundleEntryComponent::getResource)
+		        .filter(Task.class::isInstance).findFirst().get();
+	}
+	
+	private Bundle bundle(ServiceRequest order) {
 		Task task = new Task();
 		task.setId("task");
 		Practitioner lisUser = new Practitioner();
@@ -73,7 +111,6 @@ public class LabCreationListenerTest {
 		when(stored.getAllResources()).thenReturn(resources);
 		when(fhirTaskService.searchForTasks(any())).thenReturn(stored);
 		
-		return (Task) listener.createLabBundle(task).getEntry().stream().map(Bundle.BundleEntryComponent::getResource)
-		        .filter(Task.class::isInstance).findFirst().get();
+		return listener.createLabBundle(task);
 	}
 }
