@@ -12,6 +12,8 @@ import ca.uhn.fhir.rest.param.TokenParam;
 
 import org.hl7.fhir.instance.model.api.IBaseResource;
 import org.hl7.fhir.r4.model.Bundle;
+import org.hl7.fhir.r4.model.CodeableConcept;
+import org.hl7.fhir.r4.model.Coding;
 import org.hl7.fhir.r4.model.Resource;
 import org.hl7.fhir.r4.model.Task;
 import org.openmrs.api.context.Daemon;
@@ -33,6 +35,8 @@ import org.springframework.beans.factory.annotation.Qualifier;
 import org.openmrs.module.fhir2.api.search.param.TaskSearchParams;
 
 public abstract class LabCreationListener implements EventListener {
+	
+	private static final String TASK_CODE_SYSTEM = "http://hl7.org/fhir/CodeSystem/task-code";
 	
 	private static final Logger log = LoggerFactory.getLogger(EncounterCreationListener.class);
 	
@@ -115,6 +119,11 @@ public abstract class LabCreationListener implements EventListener {
 		
 		for (IBaseResource r : labResources) {
 			Resource resource = (Resource) r;
+			if (resource instanceof Task && ((Task) resource).hasFocus()) {
+				// Only a Task to stop an order has a focus. The code is set here because fhir2 stores the
+				// code of a Task as a concept, and there is none for this one.
+				((Task) resource).setCode(new CodeableConcept(new Coding(TASK_CODE_SYSTEM, "abort", null)));
+			}
 			Bundle.BundleEntryComponent component = transactionBundle.addEntry();
 			component.setResource(resource);
 			component.getRequest().setUrl(resource.fhirType() + "/" + resource.getIdElement().getIdPart())

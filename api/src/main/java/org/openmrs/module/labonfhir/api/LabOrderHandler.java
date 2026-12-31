@@ -20,7 +20,9 @@ import org.openmrs.Encounter;
 import org.openmrs.EncounterProvider;
 import org.openmrs.Obs;
 import org.openmrs.Order;
+import org.openmrs.Patient;
 import org.openmrs.PersonAttribute;
+import org.openmrs.TestOrder;
 import org.openmrs.api.db.DAOException;
 import org.openmrs.module.fhir2.FhirConstants;
 import org.openmrs.module.fhir2.api.FhirObservationService;
@@ -77,6 +79,10 @@ public class LabOrderHandler {
 		
 		if (!mappedTestsExist && config.filterOrderByTestUuuids()) {
 			return null;
+		}
+		
+		if (isStopOrder(order)) {
+			return createStopRequest(order);
 		}
 		
 		List<Task.ParameterComponent> taskInputs = null;
@@ -171,8 +177,71 @@ public class LabOrderHandler {
 		return newTask;
 	}
 	
+	/**
+	 * Creates the Tasks for an encounter: one for the orders it places, and one for each lab order it
+	 * stops.
+	 */
+	public List<Task> createTasks(Encounter encounter) throws OrderCreationException {
+		List<Task> tasks = new ArrayList<>();
+		Task newOrders = createOrder(encounter);
+		if (newOrders != null) {
+			tasks.add(newOrders);
+		}
+		if (!isFilteredDemoPatient(encounter.getPatient())) {
+			for (Order order : encounter.getOrders()) {
+				if (order instanceof TestOrder && isStopOrder(order)) {
+					tasks.add(createStopRequest(order));
+				}
+			}
+		}
+		return tasks;
+	}
+	
+	private boolean isFilteredDemoPatient(Patient patient) {
+		PersonAttribute demoAttr = patient.getAttribute(LabOnFhirConfig.DEMO_PATIENT_ATTR);
+		return config.filterDemoData() && Boolean.valueOf(demoAttr != null ? demoAttr.getValue() : "false");
+	}
+	
+	private static boolean isStopOrder(Order order) {
+		return order.getAction() == Order.Action.DISCONTINUE && order.getPreviousOrder() != null;
+	}
+	
+	/**
+	 * Creates the Task that asks the lab to stop an order: its focus is the order to stop. The Task is
+	 * based on the discontinue order, so that the lab's answer goes to that order.
+	 */
+	private Task createStopRequest(Order stopOrder) throws OrderCreationException {
+		Encounter encounter = stopOrder.getEncounter();
+		Reference requesterRef = encounter.getActiveEncounterProviders().stream().findFirst()
+		        .map(provider -> newReference(provider.getProvider().getUuid(), FhirConstants.PRACTITIONER)).orElse(null);
+		Reference ownerRef = newReference(config.getLisUserUuid(), FhirConstants.PRACTITIONER);
+		try {
+			practitionerService.get(config.getLisUserUuid());
+		}
+		catch (Exception e) {
+			ownerRef = requesterRef != null ? requesterRef
+			        : newReference(encounter.getCreator().getUuid(), FhirConstants.PRACTITIONER);
+		}
+		Reference locationRef = encounter.getLocation() == null ? null
+		        : newReference(encounter.getLocation().getUuid(), FhirConstants.LOCATION);
+		
+		Task task = createTask(
+		    Collections.singletonList(newReference(stopOrder.getUuid(), FhirConstants.SERVICE_REQUEST)),
+		    newReference(stopOrder.getPatient().getUuid(), FhirConstants.PATIENT), ownerRef,
+		    newReference(encounter.getUuid(), FhirConstants.ENCOUNTER), locationRef, null);
+		task.setFocus(newReference(stopOrder.getPreviousOrder().getUuid(), FhirConstants.SERVICE_REQUEST));
+		try {
+			return taskService.create(task);
+		}
+		catch (DAOException e) {
+			throw new OrderCreationException("Exception occurred while creating task to stop order " + stopOrder.getId());
+		}
+	}
+	
 	public Task createOrder(Encounter encounter) throws OrderCreationException {
-		if (encounter.getOrders().isEmpty()) {
+		List<Order> newOrders = encounter.getOrders().stream().filter(order -> !isStopOrder(order))
+		        .collect(Collectors.toList());
+		if (newOrders.isEmpty()) {
 			return null;
 		}
 		PersonAttribute demoAttr = encounter.getPatient().getAttribute(LabOnFhirConfig.DEMO_PATIENT_ATTR);
@@ -181,7 +250,7 @@ public class LabOrderHandler {
 			return null;
 		}
 		// Create References
-		List<Reference> basedOnRefs = encounter.getOrders().stream().map(order -> {
+		List<Reference> basedOnRefs = newOrders.stream().map(order -> {
 			AtomicReference<Order> orders = new AtomicReference<>();
 			orders.set(order);
 			

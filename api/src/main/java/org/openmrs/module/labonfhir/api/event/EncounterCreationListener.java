@@ -63,8 +63,9 @@ public class EncounterCreationListener extends LabCreationListener {
 			if (lisOrder && testOrder) {
 				log.trace("Found order(s) for encounter {}", encounter);
 				try {
-					Task task = handler.createOrder(encounter);
-					sendTask(task);
+					for (Task task : handler.createTasks(encounter)) {
+						sendTask(task);
+					}
 				}
 				catch (OrderCreationException e) {
 					log.error("An exception occurred while trying to create the order for encounter {}", encounter, e);
