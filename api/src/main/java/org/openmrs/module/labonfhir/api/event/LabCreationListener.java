@@ -13,6 +13,7 @@ import ca.uhn.fhir.rest.param.TokenParam;
 import org.hl7.fhir.instance.model.api.IBaseResource;
 import org.hl7.fhir.r4.model.Bundle;
 import org.hl7.fhir.r4.model.Resource;
+import org.hl7.fhir.r4.model.ServiceRequest;
 import org.hl7.fhir.r4.model.Task;
 import org.openmrs.api.context.Daemon;
 import org.openmrs.event.EventListener;
@@ -113,6 +114,8 @@ public abstract class LabCreationListener implements EventListener {
 			    practitionerService.get(FhirUtils.referenceToId(task.getOwner().getReference()).get()).setActive(true));
 		}
 		
+		setRequester(labResources);
+		
 		for (IBaseResource r : labResources) {
 			Resource resource = (Resource) r;
 			Bundle.BundleEntryComponent component = transactionBundle.addEntry();
@@ -122,6 +125,17 @@ public abstract class LabCreationListener implements EventListener {
 			
 		}
 		return transactionBundle;
+	}
+	
+	/**
+	 * Names the clinician who ordered on the Task. The Task is read back from OpenMRS, which doesn't
+	 * store its requester, but the orders it is based on have one.
+	 */
+	private static void setRequester(List<IBaseResource> labResources) {
+		labResources.stream().filter(ServiceRequest.class::isInstance).map(ServiceRequest.class::cast)
+		        .filter(ServiceRequest::hasRequester).map(ServiceRequest::getRequester).findFirst()
+		        .ifPresent(requester -> labResources.stream().filter(Task.class::isInstance).map(Task.class::cast)
+		                .filter(task -> !task.hasRequester()).forEach(task -> task.setRequester(requester.copy())));
 	}
 	
 	protected void sendTask(Task task) {
