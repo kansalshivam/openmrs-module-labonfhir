@@ -339,7 +339,51 @@ public class FetchTaskUpdatesImportTest {
 		poll.updateTasksInBundle(Arrays.asList(acceptedLisTask(), acceptedLisTask()));
 		
 		verify(orderService, times(2)).updateOrderFulfillerStatus(order, Order.FulfillerStatus.IN_PROGRESS,
-		    "Update Order with remote fhir status : ACCEPTED", "");
+		    "Update Order with remote fhir status : ACCEPTED");
+	}
+	
+	@Test
+	public void theReasonTheLisGaveForARejectionIsOnTheOrder() {
+		Order order = new Order();
+		
+		pollRejectedTask(order, "the patient's name has a digit");
+		
+		verify(orderService).updateOrderFulfillerStatus(order, Order.FulfillerStatus.EXCEPTION,
+		    "Update Order with remote fhir status : REJECTED: the patient's name has a digit");
+	}
+	
+	@Test
+	public void aRejectionWithoutAReasonHasOnlyTheStatusOnTheOrder() {
+		Order order = new Order();
+		
+		pollRejectedTask(order, null);
+		
+		verify(orderService).updateOrderFulfillerStatus(order, Order.FulfillerStatus.EXCEPTION,
+		    "Update Order with remote fhir status : REJECTED");
+	}
+	
+	@Test
+	public void aStatusFromTheLisLeavesTheAccessionNumberOfTheOrderAlone() {
+		pollRejectedTask(new Order(), null);
+		
+		verify(orderService, never()).updateOrderFulfillerStatus(any(), any(), any(), any());
+	}
+	
+	private void pollRejectedTask(Order order, String reason) {
+		when(orderService.getOrderByUuid(ORDER_UUID)).thenReturn(order);
+		Task openmrsTask = openmrsTask();
+		openmrsTask.addBasedOn(new Reference("ServiceRequest/" + ORDER_UUID));
+		when(taskService.get(OPENMRS_TASK_UUID)).thenReturn(openmrsTask);
+		Task lisTask = new Task();
+		lisTask.addIdentifier().setValue(OPENMRS_TASK_UUID);
+		lisTask.setStatus(Task.TaskStatus.REJECTED);
+		if (reason != null) {
+			lisTask.setStatusReason(new CodeableConcept().setText(reason));
+		}
+		Bundle bundle = new Bundle();
+		bundle.addEntry().setResource(lisTask);
+		
+		poll.updateTasksInBundle(Arrays.asList(bundle));
 	}
 	
 	private Bundle lisReport(String id, String loincCode) {

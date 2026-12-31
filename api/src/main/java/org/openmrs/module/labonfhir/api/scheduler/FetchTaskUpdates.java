@@ -19,6 +19,7 @@ import ca.uhn.fhir.rest.server.exceptions.ResourceGoneException;
 import ca.uhn.fhir.rest.server.exceptions.ResourceNotFoundException;
 import lombok.AccessLevel;
 import lombok.Setter;
+import org.apache.commons.lang.StringUtils;
 import org.apache.commons.logging.Log;
 import org.apache.commons.logging.LogFactory;
 import org.hibernate.SessionFactory;
@@ -73,6 +74,9 @@ public class FetchTaskUpdates extends AbstractTask implements ApplicationContext
 	private static String LOINC_SYSTEM = "http://loinc.org";
 	
 	private static final String STATUS_COMMENT = "Update Order with remote fhir status : ";
+	
+	/** The length of the fulfiller comment of an order */
+	private static final int MAX_COMMENT_LENGTH = 1024;
 	
 	/**
 	 * How long after the LIS last changed a Task the poll keeps reading it again for a failed import.
@@ -262,14 +266,14 @@ public class FetchTaskUpdates extends AbstractTask implements ApplicationContext
 						if (openelisTask.getStatus().toString().equals(TaskStatus.REJECTED.toString())) {
 							openmrsTask.setStatus(openelisTask.getStatus());
 							setOrderStatus(openmrsTask.getBasedOn(), openelisTask.getStatus().toCode(),
-							    Order.FulfillerStatus.EXCEPTION, STATUS_COMMENT + openelisTask.getStatus().toString());
+							    Order.FulfillerStatus.EXCEPTION, statusComment(openelisTask));
 							tasksUpdated = true;
 						}
 						
 						if (openelisTask.getStatus().toString().equals(TaskStatus.CANCELLED.toString())) {
 							openmrsTask.setStatus(openelisTask.getStatus());
 							setOrderStatus(openmrsTask.getBasedOn(), openelisTask.getStatus().toCode(),
-							    Order.FulfillerStatus.EXCEPTION, STATUS_COMMENT + openelisTask.getStatus().toString());
+							    Order.FulfillerStatus.EXCEPTION, statusComment(openelisTask));
 							tasksUpdated = true;
 						}
 						
@@ -482,6 +486,17 @@ public class FetchTaskUpdates extends AbstractTask implements ApplicationContext
 		boolean failed;
 	}
 	
+	/**
+	 * The comment for the order: the status of the LIS Task, and the reason the LIS gave for it, if any.
+	 */
+	private static String statusComment(Task openelisTask) {
+		String comment = STATUS_COMMENT + openelisTask.getStatus().toString();
+		if (openelisTask.hasStatusReason() && openelisTask.getStatusReason().hasText()) {
+			comment += ": " + openelisTask.getStatusReason().getText();
+		}
+		return StringUtils.abbreviate(comment, MAX_COMMENT_LENGTH);
+	}
+	
 	private void setOrderStatus(List<Reference> basedOn, String string, FulfillerStatus fulfillerStatus,
 	        String commentText) {
 		basedOn.forEach(ref -> {
@@ -493,8 +508,8 @@ public class FetchTaskUpdates extends AbstractTask implements ApplicationContext
 						
 						Order order = orderService.getOrderByUuid(serviceRequestUuid);
 						if (order != null) {
-							String accessionNumber = "";
-							orderService.updateOrderFulfillerStatus(order, fulfillerStatus, commentText, accessionNumber);
+							// Without an accession number, so that the one the order already has is kept
+							orderService.updateOrderFulfillerStatus(order, fulfillerStatus, commentText);
 						}
 						
 					}
