@@ -141,7 +141,7 @@ public class LabOrderHandler {
 		// Create Task Resource for given Order
 		Task newTask = createTask(basedOnRefs, forReference, ownerRef, encounterRef, locationRef, taskInputs);
 		
-		if (order.getEncounter().getActiveEncounterProviders().isEmpty()) {
+		if (!order.getEncounter().getActiveEncounterProviders().isEmpty()) {
 			newTask.setRequester(requesterRef);
 		}
 		
