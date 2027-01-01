@@ -34,6 +34,9 @@ import org.openmrs.module.fhir2.api.search.param.TaskSearchParams;
 
 public abstract class LabCreationListener implements EventListener {
 	
+	/** The length of the error column of a failed Task */
+	private static final int MAX_ERROR_LENGTH = 255;
+	
 	private static final Logger log = LoggerFactory.getLogger(EncounterCreationListener.class);
 	
 	private DaemonToken daemonToken;
@@ -132,13 +135,22 @@ public abstract class LabCreationListener implements EventListener {
 					fhirConfig.getFhirClient().transaction().withBundle(labBundle).execute();
 				}
 				catch (Exception e) {
-					saveFailedTask(task.getIdElement().getIdPart(),
-					    e.getCause() != null ? e.getCause().getMessage() : e.getMessage().substring(0, 100));
-					log.error("Failed to send Task with UUID " + task.getIdElement().getIdPart(), e.getMessage());
+					log.error("Failed to send Task with UUID {}", task.getIdElement().getIdPart(), e);
+					saveFailedTask(task.getIdElement().getIdPart(), reasonOf(e));
 				}
 				log.debug(ctx.newJsonParser().setPrettyPrint(true).encodeResourceToString(labBundle));
 			}
 		}
+	}
+	
+	/**
+	 * Why a Task could not be sent, short enough for the column it is stored in. It must not fail: a
+	 * Task that isn't saved here is never sent again.
+	 */
+	private static String reasonOf(Exception e) {
+		Throwable reason = e.getCause() != null ? e.getCause() : e;
+		String message = reason.getMessage() != null ? reason.getMessage() : reason.getClass().getName();
+		return message.substring(0, Math.min(message.length(), MAX_ERROR_LENGTH));
 	}
 	
 	private void saveFailedTask(String taskUuid, String error) {
